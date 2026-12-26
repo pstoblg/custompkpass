@@ -19,6 +19,8 @@ iPhones only open passes signed with an Apple Pass Type ID certificate, which ne
 3. Download Apple's Worldwide Developer Relations intermediate certificate.
 4. Add both files in the app.
 
+**Without a certificate** you can still save the pass. It downloads as `.txt`, which you rename to `.pkpass` in the Files app. Apple Wallet won't open it, because it isn't signed.
+
 Download the signing backup and keep it private. **Never upload the backup, a `.pem` file or a key to this repository.** The key is stored in your browser for the whole `<username>.github.io` address, so only host pages you trust there.
 
 ## Pass styles

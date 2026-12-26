@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src blob:; base-uri 'none'; form-action 'none'">
 <meta name="theme-color" content="#174a3f">
 <title>Custom pkpass</title>
 <style>
@@ -86,6 +86,7 @@ dialog p{margin:4px 0 8px}a{color:#0b5e4a}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .bp>div{min-width:0}
 #flip{padding:0 10px}
+a.btn{display:grid;place-items:center;min-height:42px;border-radius:9px;text-decoration:none;background:var(--cut);color:#241a00;font-weight:650}
 
 </style>
 </head>
@@ -1433,7 +1434,7 @@ let doc=blank(),assets={},signer={},tab='style',selId=null,back=false,docs=[],hi
 const imgs={};
 const style=()=>STYLES[doc.style], art=()=>style().slot?doc.art[style().slot]??={bg:{type:'none',c1:'#f08a4b',c2:'#5a1238',angle:160},layers:[]}:null;
 const sel=()=>art()?.layers.find(l=>l.id===selId);
-const toast=(m,t=4500)=>{const e=$('#toast');e.textContent=m;clearTimeout(e.t);e.t=setTimeout(()=>e.textContent='',t)};
+const toastEl=$('#toast');const toast=(m,t=4500)=>{const e=toastEl;($('#dlg').open?$('#dlg'):document.body).append(e);e.textContent=m;clearTimeout(e.t);e.t=setTimeout(()=>e.textContent='',t)};
 
 /* ---- storage ---- */
 const req=r=>new Promise((y,n)=>{r.onsuccess=()=>y(r.result);r.onerror=()=>n(r.error)});
@@ -1642,31 +1643,40 @@ async function signState(){const s={key:!!signer.p8,cert:!!signer.cert,wwdr:!!si
   s.ready=s.key&&s.cert&&s.wwdr&&!s.problem;return s}
 const saveSigner=()=>{put('kv','signer',signer).catch(saveFail);navigator.storage?.persist?.().catch(()=>{})};
 const fname=x=>(doc.name||'pass').replace(/[^\p{L}\p{N} ._-]+/gu,'').trim().replace(/^\.+/,'')||'pass';
-function download(data,name,type){const u=URL.createObjectURL(new Blob([data],{type})),a=h('a',{href:u,download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000)}
-const MIME='application/vnd.apple.pkpass';
-async function doExport(signed,share){try{const b=await buildPass(signed),n=fname()+(signed?'':' unsigned')+'.pkpass';if(share){await navigator.share({files:[new File([b],n,{type:MIME})]})}else{download(b,n,MIME);toast(signed?`Downloaded ${n}`:`Downloaded ${n}. iPhones won’t open it until it’s signed.`)}}catch(e){if(e.name!=='AbortError'){share?toast('Sharing didn’t work here. Use Download instead.',6000):toast(e.message,7000)}}}
-const canShare=()=>{try{return navigator.canShare?.({files:[new File([''],'a.pkpass',{type:MIME})]})}catch{return false}};
+const MIME='application/vnd.apple.pkpass';let fileUrl;
+/* Shows the finished file with a real link. iPhone browsers often ignore downloads that start by themselves after a wait. */
+function fileReady(data,name,type,{note,again,extra}={}){
+  if(fileUrl)URL.revokeObjectURL(fileUrl);fileUrl=URL.createObjectURL(new Blob([data],{type}));
+  const d=$('#dlg'),file=new File([data],name,{type:name.endsWith('.txt')?'text/plain':type});let share=false;try{share=!!navigator.canShare?.({files:[file]})}catch{}
+  d.textContent='';d.append(h('div',{class:'row'},h('h2',{},'Your file is ready'),ib('x','Close',()=>d.close(),{class:'icon bare'})),h('p',{style:'margin:12px 0;overflow-wrap:anywhere'},h('strong',{},name)),
+   h('div',{class:'stack'},h('a',{class:'btn main',href:fileUrl,download:name},'Download'),
+    share?h('button',{type:'button',onclick:()=>navigator.share({files:[file]}).catch(e=>{if(e.name!=='AbortError')toast('Sharing didn’t work here. Use Download instead.',6000)})},'Share or save to Files'):'',extra||'',again?h('button',{class:'bare',type:'button',onclick:again},'Back'):''),note||'');
+  if(!d.open)d.showModal()}
+async function doExport(signed,asText){try{const b=await buildPass(signed),n=fname()+(asText?'.txt':'.pkpass');
+  const steps=asText?h('div',{style:'margin-top:16px'},h('strong',{},'Turn it into a pass file'),h('ol',{style:'gap:6px;margin:8px 0'},h('li',{},'Open the Files app and find the file, usually in Downloads.'),h('li',{},'If you don’t see “.txt”, tap the ••• menu, then View Options, then Show All Extensions.'),h('li',{},'Touch and hold the file, tap Rename, and change “.txt” to “.pkpass”.')),signed?'':h('p',{class:'note'},'This file isn’t signed, so Apple Wallet will still refuse it after renaming.')):'';
+  fileReady(b,n,asText?'application/octet-stream':MIME,{note:steps,again:()=>exportWin(),extra:signed&&!asText?h('button',{type:'button',onclick:()=>doExport(true,true)},'Nothing happens? Save as .txt'):''})}catch(e){toast(e.message,7000)}}
 async function exportWin(){
   const s=await signState(),d=$('#dlg'),A=(u,t)=>h('a',{href:u,target:'_blank',rel:'noopener'},t);
   const add=()=>choose(true,{f:async f=>{const got=await readSigningFile(new Uint8Array(await f.arrayBuffer()));for(const x of got)signer[x.kind==='key'?'p8':x.kind]=x.kind==='key'?x.p8:x.raw;saveSigner();exportWin()}});
-  const make=async()=>{if(signer.p8&&signer.cert&&!confirm('Create a new key? Your current certificate will stop working with it.'))return;try{signer={p8:await newKey(),wwdr:signer.wwdr};saveSigner();download(await makeCSR(signer.p8),'wallet.certSigningRequest','application/octet-stream');exportWin()}catch(e){toast(e.message)}};
-  const backup=()=>{download(pem('PRIVATE KEY',signer.p8)+(signer.cert?pem('CERTIFICATE',signer.cert):'')+(signer.wwdr?pem('CERTIFICATE',signer.wwdr):''),'wallet signing backup.pem','application/x-pem-file')};
+  const csr=async()=>fileReady(await makeCSR(signer.p8),'wallet.certSigningRequest','application/octet-stream',{again:()=>exportWin(),note:h('p',{class:'note',style:'margin-top:12px'},'Upload this file at Apple in the next step, then come back here.')});
+  const make=async()=>{if(signer.p8&&signer.cert&&!confirm('Create a new key? Your current certificate will stop working with it.'))return;try{signer={p8:await newKey(),wwdr:signer.wwdr};saveSigner();await csr()}catch(e){toast(e.message)}};
+  const backup=()=>{fileReady(pem('PRIVATE KEY',signer.p8)+(signer.cert?pem('CERTIFICATE',signer.cert):'')+(signer.wwdr?pem('CERTIFICATE',signer.wwdr):''),'wallet signing backup.pem','application/octet-stream',{again:()=>exportWin()})};
   d.textContent='';d.append(h('div',{class:'row'},h('h2',{},s.ready?'Export pass':'Set up signing'),ib('x','Close',()=>d.close(),{class:'icon bare'})));
-  if(s.ready){const c=certInfo();d.append(h('p',{style:'margin-top:10px'},`Signs as ${c.pass}. The certificate is valid until ${c.until.toLocaleDateString()}.`),h('div',{class:'stack',style:'margin-top:14px'},h('button',{class:'main',type:'button',onclick:()=>doExport(true)},'Download .pkpass'),canShare()?h('button',{type:'button',onclick:()=>doExport(true,true)},'Share .pkpass'):null),h('h2',{style:'margin:22px 0 6px;font-size:17px'},'Signing key'),h('p',{class:'note'},'Stored only in this browser. Safari can clear it after a week without a visit, so keep a backup. Anyone with the backup can sign passes as you.'),h('div',{class:'row'},h('button',{type:'button',onclick:backup},'Download backup'),h('button',{type:'button',onclick:add},'Replace files')))}
+  if(s.ready){const c=certInfo();d.append(h('p',{style:'margin-top:10px'},`Signs as ${c.pass}. The certificate is valid until ${c.until.toLocaleDateString()}.`),h('div',{class:'stack',style:'margin-top:14px'},h('button',{class:'main',type:'button',onclick:()=>doExport(true)},'Create .pkpass')),h('h2',{style:'margin:22px 0 6px;font-size:17px'},'Signing key'),h('p',{class:'note'},'Stored only in this browser. Safari can clear it after a week without a visit, so keep a backup. Anyone with the backup can sign passes as you.'),h('div',{class:'row'},h('button',{type:'button',onclick:backup},'Download backup'),h('button',{type:'button',onclick:add},'Replace files')))}
   else{const gen=s.cert&&/^G\d+$/.test(certInfo().gen||'')?certInfo().gen:'G4',ok=(v,t)=>h('strong',{},t,v?' (done)':'');d.append(h('p',{style:'margin-top:10px'},'iPhones only accept passes signed with an Apple certificate. You do this once. It needs a paid Apple Developer membership.'),
    s.problem?h('p',{class:'bad',role:'alert'},s.problem):'',
-   h('ol',{},h('li',{},ok(s.key,'Create a signing key'),h('p',{class:'note'},'The key stays in this browser. You get a request file for Apple.'),h('div',{class:'row'},h('button',{class:s.key?'':'main',type:'button',onclick:make},s.key?'Create a new key':'Create key'),s.key?h('button',{type:'button',onclick:async()=>download(await makeCSR(signer.p8),'wallet.certSigningRequest','application/octet-stream')},'Download request again'):null,s.key?h('button',{type:'button',onclick:backup},'Back up key'):null)),
+   h('ol',{},h('li',{},ok(s.key,'Create a signing key'),h('p',{class:'note'},'The key stays in this browser. You get a request file for Apple.'),h('div',{class:'row'},h('button',{class:s.key?'':'main',type:'button',onclick:make},s.key?'Create a new key':'Create key'),s.key?h('button',{type:'button',onclick:csr},'Download request again'):null,s.key?h('button',{type:'button',onclick:backup},'Back up key'):null)),
     h('li',{},ok(s.cert,'Get your pass certificate'),h('p',{class:'note'},'At ',A('https://developer.apple.com/account/resources/identifiers/add/passTypeId','Apple Developer'),', register a Pass Type ID such as pass.com.yourname.cards. Then ',A('https://developer.apple.com/account/resources/certificates/add','add a certificate'),' of type “Pass Type ID Certificate”, upload the request file and download pass.cer.')),
     h('li',{},ok(s.wwdr,'Get Apple’s intermediate certificate'),h('p',{class:'note'},'Download ',A(`https://www.apple.com/certificateauthority/AppleWWDRCA${gen}.cer`,`Worldwide Developer Relations ${gen}`),'.')),
     h('li',{},h('strong',{},'Add both files here'),h('p',{class:'note'},'You can also add a .pem backup.'),h('button',{class:s.key?'main':'',type:'button',onclick:add},'Add files'))),
-   h('button',{class:'bare',type:'button',style:'text-decoration:underline;padding:0',onclick:()=>doExport(false)},'Download without a signature'),h('p',{class:'note'},'Only useful if you sign it elsewhere. iPhones won’t open it.'))}
+   h('button',{class:'bare',type:'button',style:'text-decoration:underline;padding:0',onclick:()=>doExport(false,true)},'Download without a signature'),h('p',{class:'note'},'Saves as .txt, which you rename to .pkpass. Apple Wallet won’t open it without a signature.'))}
   if(!d.open)d.showModal()}
 
 /* ---- passes menu ---- */
 function menu(){commitNow();const d=$('#dlg'),go=f=>()=>{d.close();f()};d.textContent='';
   d.append(h('div',{class:'row'},h('h2',{},'Your passes'),ib('x','Close',()=>d.close(),{class:'icon bare'})),h('div',{class:'layers stack',style:'gap:6px;margin:14px 0'},docs.map(x=>h('div',{class:'row'},h('button',{class:'l',type:'button','aria-pressed':String(x.id===doc.id),onclick:go(()=>openDoc(x))},x.name||'Untitled'),ib('bin','Delete '+(x.name||'Untitled'),async()=>{if(!confirm(`Delete “${x.name||'Untitled'}”? This can’t be undone.`))return;clearTimeout(ctimer);docs=docs.filter(y=>y!==x);await del('docs',x.id).catch(()=>{});if(x.id===doc.id)openDoc(docs[0]||blank());menu()})))),
   h('div',{class:'stack'},h('button',{class:'main',type:'button',onclick:go(()=>openDoc({...blank(),name:'New pass',fields:[],logoText:'',art:{}}))},'New pass'),h('button',{type:'button',onclick:go(()=>openDoc({...JSON.parse(JSON.stringify(doc)),id:uid(),serial:uid(),name:doc.name+' copy'}))},'Duplicate this pass'),
-  h('button',{type:'button',onclick:()=>{const s=JSON.stringify(doc),u={};for(const i in assets)if(s.includes(i))u[i]=assets[i];download(JSON.stringify({app:'custompkpass',doc,assets:u}),fname()+'.passproject.json','application/json')}},'Save project file'),
+  h('button',{type:'button',onclick:()=>{const s=JSON.stringify(doc),u={};for(const i in assets)if(s.includes(i))u[i]=assets[i];fileReady(JSON.stringify({app:'custompkpass',doc,assets:u}),fname()+'.passproject.json','application/octet-stream',{again:menu})}},'Save project file'),
   h('button',{type:'button',onclick:()=>choose(false,{f:async f=>{let j;try{j=JSON.parse(await f.text())}catch{}if(j?.app!=='custompkpass'||!STYLES[j.doc?.style]||!Array.isArray(j.doc.fields))throw Error('That isn’t a project file from this app.');for(const i in j.assets)if(/^data:image\/(png|jpeg);base64,/.test(j.assets[i])){assets[i]=j.assets[i];put('assets',i,assets[i]).catch(saveFail)}d.close();openDoc({...blank(),...j.doc,id:uid()})}})},'Open project file')));
   if(!d.open)d.showModal()}
 
